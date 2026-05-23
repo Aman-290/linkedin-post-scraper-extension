@@ -63,11 +63,12 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
   var scrolls = 0;
 
   while (attemptsSinceLastGrowth < maxAttempts && scrolls < LINKEDIN_SCRAPER_MAX_SCROLLS) {
+    ensureStillOnScrapeSurface();
     collectVisiblePosts(collector);
     if (maxPosts && collector.results.length >= maxPosts) break;
 
     sendHeartbeat(collector.results.length, maxPosts);
-    clickSeeMoreButtons();
+    expandVisiblePostText();
     if (options.performanceMode) {
       applyLightweightPageTweaks();
     }
@@ -93,6 +94,13 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
   collectVisiblePosts(collector);
   var finalCount = collector.results.length;
   sendHeartbeat(maxPosts ? Math.min(finalCount, maxPosts) : finalCount, maxPosts);
+}
+
+function ensureStillOnScrapeSurface() {
+  var path = window.location.pathname;
+  if (/\/video\/live\/|\/feed\/update\//i.test(path)) {
+    throw new Error(`LinkedIn navigated away from the posts feed: ${window.location.href}`);
+  }
 }
 
 async function waitAndCollect(options, collector) {
@@ -308,7 +316,7 @@ function looksLikePost(el) {
 }
 
 function getPostContent(postEl) {
-  clickSeeMoreButtons(postEl);
+  expandVisiblePostText(postEl);
   var content = getFirstText(postEl, [
     ".update-components-text",
     ".feed-shared-update-v2__description",
@@ -395,18 +403,31 @@ function getText(el) {
   return (el && el.innerText ? el.innerText : "").trim();
 }
 
-function clickSeeMoreButtons(root) {
+function expandVisiblePostText(root) {
   var scope = root || document;
-  scope.querySelectorAll("button, span").forEach((el) => {
-    var text = getText(el).toLowerCase();
-    if (text === "...see more" || text === "see more" || text === "show more") {
-      try {
-        el.click();
-      } catch (err) {
-        // Non-critical. The fallback text extraction still works.
-      }
+  scope.querySelectorAll("button").forEach((button) => {
+    if (!isSafeExpandButton(button)) return;
+
+    try {
+      button.click();
+    } catch (err) {
+      // Non-critical. The fallback text extraction still works.
     }
   });
+}
+
+function isSafeExpandButton(button) {
+  if (!button || button.closest("a[href]")) return false;
+
+  var text = getText(button).toLowerCase();
+  var ariaLabel = (button.getAttribute("aria-label") || "").toLowerCase();
+  var title = (button.getAttribute("title") || "").toLowerCase();
+  var combined = `${text} ${ariaLabel} ${title}`.trim();
+
+  if (!combined) return false;
+  if (/comment|reaction|like|share|repost|send|follow|message|video|live|play|open/i.test(combined)) return false;
+
+  return /\bsee more\b|\bshow more\b|more text|expand/i.test(combined);
 }
 
 function sendHeartbeat(loadedPosts, maxPosts) {
