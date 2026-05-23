@@ -35,9 +35,14 @@ async function scrapeLinkedInPosts(options) {
     applyLightweightPageTweaks();
   }
 
-  await scrollUntilDoneWithHeartbeat(options);
+  window.scrollTo(0, 0);
+  await sleep(1000);
 
-  var posts = scrapePosts(options.pageUrl, options.profileType, options.maxPosts);
+  var collector = createPostCollector(options);
+  collectVisiblePosts(collector);
+  await scrollUntilDoneWithHeartbeat(options, collector);
+
+  var posts = getCollectedPosts(collector, options.maxPosts);
   return {
     data: posts,
     meta: {
@@ -48,40 +53,56 @@ async function scrapeLinkedInPosts(options) {
   };
 }
 
-async function scrollUntilDoneWithHeartbeat(options) {
+async function scrollUntilDoneWithHeartbeat(options, collector) {
   var maxPosts = options.maxPosts;
   var attemptsSinceLastGrowth = 0;
-  var lastPostCount = 0;
+  var lastCollectedCount = collector.results.length;
   var lastHeight = 0;
+  var lastScrollY = -1;
   var maxAttempts = options.scrapeMode === "all" ? 6 : 4;
   var scrolls = 0;
 
   while (attemptsSinceLastGrowth < maxAttempts && scrolls < LINKEDIN_SCRAPER_MAX_SCROLLS) {
-    var loadedPosts = getPostElements().length;
-    if (maxPosts && loadedPosts >= maxPosts) break;
+    collectVisiblePosts(collector);
+    if (maxPosts && collector.results.length >= maxPosts) break;
 
-    sendHeartbeat(loadedPosts, maxPosts);
+    sendHeartbeat(collector.results.length, maxPosts);
     clickSeeMoreButtons();
     if (options.performanceMode) {
       applyLightweightPageTweaks();
     }
-    window.scrollTo(0, document.body.scrollHeight);
+
+    scrollFeedForward();
     await sleep(options.scrapeMode === "all" ? 3000 : 2500);
+    collectVisiblePosts(collector);
     scrolls++;
 
-    var newPostCount = getPostElements().length;
+    var newCollectedCount = collector.results.length;
     var newHeight = document.body.scrollHeight;
-    if (newPostCount <= lastPostCount && newHeight === lastHeight) {
+    var newScrollY = window.scrollY;
+    if (newCollectedCount <= lastCollectedCount && newHeight === lastHeight && newScrollY === lastScrollY) {
       attemptsSinceLastGrowth++;
     } else {
       attemptsSinceLastGrowth = 0;
-      lastPostCount = newPostCount;
+      lastCollectedCount = newCollectedCount;
       lastHeight = newHeight;
+      lastScrollY = newScrollY;
     }
   }
 
-  var finalCount = getPostElements().length;
+  collectVisiblePosts(collector);
+  var finalCount = collector.results.length;
   sendHeartbeat(maxPosts ? Math.min(finalCount, maxPosts) : finalCount, maxPosts);
+}
+
+function scrollFeedForward() {
+  var distance = Math.max(Math.round(window.innerHeight * 0.85), 700);
+  var beforeY = window.scrollY;
+  window.scrollBy(0, distance);
+
+  if (window.scrollY === beforeY) {
+    window.scrollTo(0, document.body.scrollHeight);
+  }
 }
 
 function applyLightweightPageTweaks() {
@@ -121,31 +142,55 @@ function applyLightweightPageTweaks() {
 }
 
 function scrapePosts(pageUrl, profileType, maxPosts) {
-  var pageName = getPageName();
-  var seen = new Set();
-  var results = [];
+  var collector = createPostCollector({ pageUrl, profileType });
+  collectVisiblePosts(collector);
+  return getCollectedPosts(collector, maxPosts);
+}
 
-  var postElements = maxPosts ? getPostElements().slice(0, maxPosts) : getPostElements();
-  postElements.forEach((postEl) => {
-    try {
-      var postUrl = getPostUrl(postEl);
-      var dedupeKey = postUrl || getText(postEl).slice(0, 200);
-      if (seen.has(dedupeKey)) return;
-      seen.add(dedupeKey);
+function createPostCollector(options) {
+  return {
+    pageUrl: options.pageUrl,
+    profileType: options.profileType,
+    pageName: getPageName(),
+    seen: new Set(),
+    results: [],
+  };
+}
 
-      var rawTime = getFirstText(postEl, [
-        ".update-components-actor__sub-description span",
-        ".update-components-actor__sub-description",
-        ".feed-shared-actor__sub-description span",
-        "a[href*='/feed/update/'] span[aria-hidden='true']",
-        "span[aria-hidden='true']",
-      ]) || "Unknown";
+function collectVisiblePosts(collector) {
+  getPostElements().forEach((postEl) => {
+    var record = parsePostElement(postEl, collector);
+    if (!record || collector.seen.has(record.key)) return;
 
-      results.push({
-        pageUrl,
-        profileType,
-        pageName,
-        content: getPostContent(postEl),
+    collector.seen.add(record.key);
+    collector.results.push(record.post);
+  });
+}
+
+function getCollectedPosts(collector, maxPosts) {
+  return (maxPosts ? collector.results.slice(0, maxPosts) : collector.results).map((post) => Object.assign({}, post));
+}
+
+function parsePostElement(postEl, collector) {
+  try {
+    var postUrl = getPostUrl(postEl);
+    var rawTime = getFirstText(postEl, [
+      ".update-components-actor__sub-description span",
+      ".update-components-actor__sub-description",
+      ".feed-shared-actor__sub-description span",
+      "a[href*='/feed/update/'] span[aria-hidden='true']",
+      "span[aria-hidden='true']",
+    ]) || "Unknown";
+    var content = getPostContent(postEl);
+    var key = getPostKey(postEl, postUrl, rawTime, content);
+
+    return {
+      key,
+      post: {
+        pageUrl: collector.pageUrl,
+        profileType: collector.profileType,
+        pageName: collector.pageName,
+        content,
         postDate: convertRelativeTime(rawTime),
         rawTime: cleanText(rawTime),
         likes: getReactionCount(postEl),
@@ -153,13 +198,21 @@ function scrapePosts(pageUrl, profileType, maxPosts) {
         postUrl,
         status: "ok",
         message: "",
-      });
-    } catch (err) {
-      console.warn("Error parsing LinkedIn post:", err);
-    }
-  });
+      },
+    };
+  } catch (err) {
+    console.warn("Error parsing LinkedIn post:", err);
+    return null;
+  }
+}
 
-  return results;
+function getPostKey(postEl, postUrl, rawTime, content) {
+  if (postUrl) return postUrl;
+
+  var urn = postEl.getAttribute("data-urn") || postEl.getAttribute("data-id") || "";
+  if (urn) return urn;
+
+  return `${cleanText(rawTime)}::${cleanText(content).slice(0, 300)}`;
 }
 
 function getPostElements() {
