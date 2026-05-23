@@ -6,6 +6,7 @@ var LINKEDIN_SCRAPER_LIMIT_NO_PROGRESS = 18;
 var LINKEDIN_SCRAPER_BOTTOM_STABLE_LIMIT = 5;
 var LINKEDIN_SCRAPER_LIMIT_RUNTIME_MS = 165000;
 var LINKEDIN_SCRAPER_FULL_RUNTIME_MS = 540000;
+var LINKEDIN_SCRAPER_STALL_MS = 10000;
 
 if (!globalThis.__linkedinScraperContentLoaded) {
   globalThis.__linkedinScraperContentLoaded = true;
@@ -46,6 +47,7 @@ async function scrapeLinkedInPosts(options) {
   var collector = createPostCollector(options);
   collector.startedAt = Date.now();
   collector.deadlineAt = collector.startedAt + options.maxRuntimeMs;
+  resetStallTracker(collector);
   collectVisiblePosts(collector);
   var stoppedReason = await scrollUntilDoneWithHeartbeat(options, collector);
 
@@ -84,6 +86,10 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
       stoppedReason = "time_budget";
       break;
     }
+    if (isViewportStalled(collector)) {
+      stoppedReason = "stalled";
+      break;
+    }
 
     sendHeartbeat(collector.results.length, maxPosts);
     expandVisiblePostText();
@@ -98,6 +104,10 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
     }
     if (isTimeBudgetExceeded(collector)) {
       stoppedReason = "time_budget";
+      break;
+    }
+    if (isViewportStalled(collector)) {
+      stoppedReason = "stalled";
       break;
     }
 
@@ -204,6 +214,7 @@ async function waitAndCollect(options, collector) {
     await sleep(step);
     waited += step;
     collectVisiblePosts(collector);
+    if (isViewportStalled(collector)) break;
 
     if (options.performanceMode) {
       applyLightweightPageTweaks();
@@ -222,6 +233,7 @@ async function scrollLikeHumanAndCollect(options, collector) {
     window.scrollBy(0, distance);
     await sleep(delay);
     collectVisiblePosts(collector);
+    if (isViewportStalled(collector)) break;
 
     if (options.performanceMode) {
       applyLightweightPageTweaks();
@@ -235,6 +247,44 @@ async function scrollLikeHumanAndCollect(options, collector) {
 
 function isTimeBudgetExceeded(collector) {
   return collector.deadlineAt && Date.now() >= collector.deadlineAt;
+}
+
+function resetStallTracker(collector) {
+  collector.stallSnapshot = getStallSnapshot(collector);
+  collector.stallStartedAt = Date.now();
+}
+
+function updateStallTracker(collector) {
+  var nextSnapshot = getStallSnapshot(collector);
+  if (isSameStallSnapshot(collector.stallSnapshot, nextSnapshot)) {
+    return;
+  }
+
+  collector.stallSnapshot = nextSnapshot;
+  collector.stallStartedAt = Date.now();
+}
+
+function isViewportStalled(collector) {
+  updateStallTracker(collector);
+  return Date.now() - collector.stallStartedAt >= LINKEDIN_SCRAPER_STALL_MS;
+}
+
+function getStallSnapshot(collector) {
+  return {
+    count: collector.results.length,
+    height: Math.round(Math.max(
+      document.body.scrollHeight,
+      document.documentElement ? document.documentElement.scrollHeight : 0
+    )),
+    y: Math.round(window.scrollY),
+  };
+}
+
+function isSameStallSnapshot(a, b) {
+  if (!a || !b) return false;
+  return a.count === b.count &&
+    Math.abs(a.height - b.height) < 8 &&
+    Math.abs(a.y - b.y) < 8;
 }
 
 function scrollToFeedBoundary() {

@@ -104,6 +104,7 @@ ProfileURL, ProfileType, PageName, Content, PostDate, RawTime, Likes, Comments, 
 - Limited runs keep scrolling patiently until the requested post count is reached or a high no-progress safety limit is hit.
 - Short feeds finish when the scraper repeatedly sees a stable bottom-of-page state with no LinkedIn loader, or explicit no-more-posts/no-activity text.
 - Each profile has an internal runtime budget; if LinkedIn never gives a confident end signal, the scraper returns collected posts and moves to the next queued profile.
+- If scroll position, page height, and collected post count stay unchanged for about 10 seconds, the scraper saves what it has and moves on.
 - Performance mode is not an official LinkedIn text-only page. It keeps LinkedIn's normal app running, but blocks images, media, and fonts and hides already-rendered media during scraping.
 - The background service worker owns the queue, downloads, and persistent state.
 - A periodic alarm helps resume queued work if Chrome suspends the service worker.

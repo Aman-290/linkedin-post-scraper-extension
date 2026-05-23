@@ -592,6 +592,8 @@ function getStoppedReasonText(reason) {
       return " (stopped after repeated no-progress checks)";
     case "time_budget":
       return " (time budget reached)";
+    case "stalled":
+      return " (stalled for 10 seconds)";
     case "max_scrolls":
       return " (scroll safety limit reached)";
     default:
