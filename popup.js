@@ -14,6 +14,7 @@ function initPopup() {
   bindClick("clearAllBtn", clearAll);
   bindClick("saveSettingsBtn", saveSettings);
   bindClick("clearLogsBtn", () => sendCommand("CLEAR_LOGS"));
+  bindClick("resetBtn", resetExtension);
 
   document.getElementById("scrapeMode").addEventListener("change", updateSettingsInputs);
   document.getElementById("queueList").addEventListener("click", handleQueueAction);
@@ -78,6 +79,22 @@ async function clearAll() {
     return;
   }
   await sendCommand("CLEAR_ALL");
+}
+
+async function resetExtension() {
+  var confirmed = confirm("Reset the extension to a fresh state? This clears queue, logs, settings, and stored scraper data.");
+  if (!confirmed) return;
+
+  var response = await sendMessage({ action: "RESET_EXTENSION" });
+  if (!response.ok) {
+    setFeedback(response.error || "Reset failed.", true);
+    return;
+  }
+
+  state = response.state;
+  setFeedback("Extension reset.");
+  document.getElementById("profileInput").value = "";
+  render();
 }
 
 async function saveSettings() {

@@ -73,6 +73,8 @@ async function handleMessage(message) {
       return requeueItem(message.id);
     case "CLEAR_LOGS":
       return clearLogs();
+    case "RESET_EXTENSION":
+      return resetExtension();
     case "scrapeHeartbeat":
     case "heartbeat":
       await recordHeartbeat(message);
@@ -229,6 +231,16 @@ async function clearLogs() {
   var state = await getState();
   state.logs = [];
   state.status = "Logs cleared.";
+  await saveState(state);
+  return { ok: true, state };
+}
+
+async function resetExtension() {
+  await applyPerformanceMode(false);
+  await storageClear();
+  var state = cloneState(DEFAULT_STATE);
+  state.status = "Extension reset. Fresh state restored.";
+  appendLogToState(state, "info", state.status);
   await saveState(state);
   return { ok: true, state };
 }
@@ -851,6 +863,10 @@ function storageGet(key) {
 
 function storageSet(value) {
   return new Promise((resolve) => chrome.storage.local.set(value, resolve));
+}
+
+function storageClear() {
+  return new Promise((resolve) => chrome.storage.local.clear(resolve));
 }
 
 function tabsGet(tabId) {

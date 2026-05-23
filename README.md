@@ -24,6 +24,7 @@ Use it responsibly and only for data you are allowed to access. LinkedIn may res
 - Retry count and delay between profiles are configurable.
 - Individual queue items can be opened, retried, or removed.
 - Performance mode can block images, media, and fonts on LinkedIn while scraping to reduce RAM and network use.
+- Reset Extension clears stored queue, logs, settings, and active performance rules back to a fresh first-run state.
 
 ## Files
 
@@ -112,4 +113,5 @@ ProfileURL, ProfileType, PageName, Content, PostDate, RawTime, Likes, Comments, 
 - If nothing scrapes, open LinkedIn manually and confirm you are logged in.
 - If a personal profile returns no posts, check that the profile has visible activity at `/recent-activity/all/`.
 - If downloads do not appear, check Chrome download permissions and the `linkedin-scraper/` folder.
+- If the extension state gets messy, use Reset Extension from the popup to clear all stored extension data.
 - If the UI shows stale state after code changes, reload the extension from `chrome://extensions`.

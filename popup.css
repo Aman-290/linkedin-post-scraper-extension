@@ -205,6 +205,16 @@ button.primary:hover {
   background: #245ecf;
 }
 
+button.danger {
+  border-color: #dc9a9a;
+  color: #9a2727;
+  background: #fff6f6;
+}
+
+button.danger:hover {
+  background: #ffeaea;
+}
+
 .settings-panel button,
 .full-width {
   width: 100%;
