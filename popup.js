@@ -155,6 +155,7 @@ function render() {
       postLimit: 30,
       delaySeconds: 2,
       retryCount: 1,
+      performanceMode: false,
     },
     items: [],
     logs: [],
@@ -199,16 +200,19 @@ function renderSettings(settings) {
     postLimit: 30,
     delaySeconds: 2,
     retryCount: 1,
+    performanceMode: false,
   }, settings || {});
 
   document.getElementById("scrapeMode").value = normalized.scrapeMode;
   document.getElementById("postLimit").value = normalized.postLimit;
   document.getElementById("delaySeconds").value = normalized.delaySeconds;
   document.getElementById("retryCount").value = normalized.retryCount;
+  document.getElementById("performanceMode").checked = Boolean(normalized.performanceMode);
   updateSettingsInputs();
 
   var depth = normalized.scrapeMode === "all" ? "Until end" : `Latest ${normalized.postLimit}`;
-  setText("settingsSummary", `${depth} | ${normalized.delaySeconds}s delay | ${normalized.retryCount} retry`);
+  var mode = normalized.performanceMode ? "fast" : "normal";
+  setText("settingsSummary", `${depth} | ${normalized.delaySeconds}s delay | ${normalized.retryCount} retry | ${mode}`);
 }
 
 function renderQueue(items) {
@@ -335,6 +339,7 @@ function getSettingsFromForm() {
     postLimit: document.getElementById("postLimit").value,
     delaySeconds: document.getElementById("delaySeconds").value,
     retryCount: document.getElementById("retryCount").value,
+    performanceMode: document.getElementById("performanceMode").checked,
   };
 }
 

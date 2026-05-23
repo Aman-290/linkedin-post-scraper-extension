@@ -14,6 +14,7 @@ if (!globalThis.__linkedinScraperContentLoaded) {
       profileType: request.profileType || "",
       scrapeMode: request.scrapeMode === "all" ? "all" : "limit",
       maxPosts: request.scrapeMode === "all" ? null : (request.maxPosts || LINKEDIN_SCRAPER_MAX_POSTS),
+      performanceMode: Boolean(request.performanceMode),
     })
       .then((result) => sendResponse({ ok: true, data: result.data, meta: result.meta }))
       .catch((err) => sendResponse({ ok: false, error: getErrorMessage(err), data: [] }));
@@ -28,6 +29,10 @@ async function scrapeLinkedInPosts(options) {
 
   if (isLoginOrChallengePage()) {
     throw new Error("LinkedIn is asking for sign-in or verification.");
+  }
+
+  if (options.performanceMode) {
+    applyLightweightPageTweaks();
   }
 
   await scrollUntilDoneWithHeartbeat(options);
@@ -57,6 +62,9 @@ async function scrollUntilDoneWithHeartbeat(options) {
 
     sendHeartbeat(loadedPosts, maxPosts);
     clickSeeMoreButtons();
+    if (options.performanceMode) {
+      applyLightweightPageTweaks();
+    }
     window.scrollTo(0, document.body.scrollHeight);
     await sleep(options.scrapeMode === "all" ? 3000 : 2500);
     scrolls++;
@@ -74,6 +82,42 @@ async function scrollUntilDoneWithHeartbeat(options) {
 
   var finalCount = getPostElements().length;
   sendHeartbeat(maxPosts ? Math.min(finalCount, maxPosts) : finalCount, maxPosts);
+}
+
+function applyLightweightPageTweaks() {
+  document.documentElement.classList.add("linkedin-scraper-lite");
+
+  if (!document.getElementById("linkedin-scraper-lite-style")) {
+    var style = document.createElement("style");
+    style.id = "linkedin-scraper-lite-style";
+    style.textContent = [
+      ".linkedin-scraper-lite img,",
+      ".linkedin-scraper-lite video,",
+      ".linkedin-scraper-lite picture,",
+      ".linkedin-scraper-lite iframe,",
+      ".linkedin-scraper-lite canvas {",
+      "  display: none !important;",
+      "}",
+      ".linkedin-scraper-lite * {",
+      "  animation: none !important;",
+      "  transition: none !important;",
+      "}",
+    ].join("\n");
+    document.documentElement.appendChild(style);
+  }
+
+  document.querySelectorAll("video").forEach((video) => {
+    try {
+      video.pause();
+      video.preload = "none";
+    } catch (err) {
+      // Best effort only.
+    }
+  });
+
+  document.querySelectorAll("img").forEach((img) => {
+    img.loading = "lazy";
+  });
 }
 
 function scrapePosts(pageUrl, profileType, maxPosts) {

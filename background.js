@@ -7,12 +7,14 @@ var NAVIGATION_TIMEOUT_MS = 45000;
 var SCRAPE_TIMEOUT_MS = 90000;
 var FULL_SCRAPE_TIMEOUT_MS = 600000;
 var isProcessingQueue = false;
+var PERFORMANCE_RULE_IDS = [9101, 9102, 9103];
 
 var DEFAULT_SETTINGS = {
   scrapeMode: "limit",
   postLimit: 30,
   delaySeconds: 2,
   retryCount: 1,
+  performanceMode: false,
 };
 
 var DEFAULT_STATE = {
@@ -83,6 +85,7 @@ async function handleMessage(message) {
 async function ensureState() {
   var state = await getState();
   await saveState(state);
+  await applyPerformanceMode(false);
 }
 
 async function getState() {
@@ -184,6 +187,7 @@ async function startScraper() {
   state.status = "Starting scraper...";
   appendLogToState(state, "info", `Starting queue with ${queuedCount} queued profile${queuedCount === 1 ? "" : "s"}.`);
   await saveState(state);
+  await applyPerformanceMode(state.settings.performanceMode);
   scheduleResumeAlarm();
   processQueue();
   return { ok: true, state };
@@ -195,6 +199,7 @@ async function pauseScraper() {
   state.status = state.activeId ? "Pausing after the current profile..." : "Paused";
   appendLogToState(state, "info", state.status);
   await saveState(state);
+  await applyPerformanceMode(false);
   return { ok: true, state };
 }
 
@@ -216,6 +221,7 @@ async function clearAll() {
   state.status = "Queue cleared.";
   appendLogToState(state, "warn", "Queue cleared by user.");
   await saveState(state);
+  await applyPerformanceMode(false);
   return { ok: true, state };
 }
 
@@ -293,7 +299,10 @@ async function processQueue() {
   try {
     while (true) {
       var state = await getState();
-      if (!state.running) break;
+      if (!state.running) {
+        await applyPerformanceMode(false);
+        break;
+      }
 
       var next = state.items.find((item) => item.status === "queued");
       if (!next) {
@@ -302,6 +311,7 @@ async function processQueue() {
         state.status = "All queued profiles processed.";
         appendLogToState(state, "success", state.status);
         await saveState(state);
+        await applyPerformanceMode(false);
         break;
       }
 
@@ -457,7 +467,10 @@ async function recordHeartbeat(message) {
 async function resumeIfNeeded() {
   var state = await getState();
   if (state.running && state.items.some((item) => item.status === "queued")) {
+    await applyPerformanceMode(state.settings.performanceMode);
     processQueue();
+  } else {
+    await applyPerformanceMode(false);
   }
 }
 
@@ -520,6 +533,7 @@ async function sendScrapeRequest(tabId, item, settings) {
     profileType: item.type,
     scrapeMode: settings.scrapeMode,
     maxPosts: settings.scrapeMode === "all" ? null : settings.postLimit,
+    performanceMode: Boolean(settings.performanceMode),
   };
   var timeoutMs = settings.scrapeMode === "all" ? FULL_SCRAPE_TIMEOUT_MS : SCRAPE_TIMEOUT_MS;
 
@@ -538,12 +552,16 @@ function normalizeSettings(nextSettings, baseSettings) {
   var postLimit = clampInteger(nextSettings.postLimit, base.postLimit, 1, 5000);
   var delaySeconds = clampInteger(nextSettings.delaySeconds, base.delaySeconds, 0, 120);
   var retryCount = clampInteger(nextSettings.retryCount, base.retryCount, 0, 5);
+  var performanceMode = typeof nextSettings.performanceMode === "boolean"
+    ? nextSettings.performanceMode
+    : Boolean(base.performanceMode);
 
   return {
     scrapeMode,
     postLimit,
     delaySeconds,
     retryCount,
+    performanceMode,
   };
 }
 
@@ -556,7 +574,38 @@ function clampInteger(value, fallback, min, max) {
 
 function getSettingsSummary(settings) {
   var depth = settings.scrapeMode === "all" ? "until end" : `${settings.postLimit} post limit`;
-  return `Scrape ${depth}, ${settings.delaySeconds}s delay, ${settings.retryCount} retr${settings.retryCount === 1 ? "y" : "ies"}`;
+  var performance = settings.performanceMode ? "performance mode on" : "performance mode off";
+  return `Scrape ${depth}, ${settings.delaySeconds}s delay, ${settings.retryCount} retr${settings.retryCount === 1 ? "y" : "ies"}, ${performance}`;
+}
+
+async function applyPerformanceMode(enabled) {
+  if (!chrome.declarativeNetRequest || !chrome.declarativeNetRequest.updateDynamicRules) {
+    return;
+  }
+
+  var addRules = enabled ? [
+    buildPerformanceRule(9101, "image"),
+    buildPerformanceRule(9102, "media"),
+    buildPerformanceRule(9103, "font"),
+  ] : [];
+
+  await updateDynamicRules({
+    removeRuleIds: PERFORMANCE_RULE_IDS,
+    addRules,
+  });
+}
+
+function buildPerformanceRule(id, resourceType) {
+  return {
+    id,
+    priority: 1,
+    action: { type: "block" },
+    condition: {
+      urlFilter: "|https://",
+      initiatorDomains: ["linkedin.com", "www.linkedin.com"],
+      resourceTypes: [resourceType],
+    },
+  };
 }
 
 function parseProfileInput(text) {
@@ -845,6 +894,15 @@ function downloadsDownload(options) {
     chrome.downloads.download(options, (downloadId) => {
       if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
       resolve(downloadId);
+    });
+  });
+}
+
+function updateDynamicRules(options) {
+  return new Promise((resolve, reject) => {
+    chrome.declarativeNetRequest.updateDynamicRules(options, () => {
+      if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
+      resolve();
     });
   });
 }

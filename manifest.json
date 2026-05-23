@@ -6,6 +6,7 @@
 
   "permissions": [
     "alarms",
+    "declarativeNetRequest",
     "downloads",
     "tabs",
     "scripting",

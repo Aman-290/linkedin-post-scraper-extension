@@ -134,6 +134,27 @@ textarea:focus {
   font-weight: 800;
 }
 
+.check-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  color: #344252;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.check-field input {
+  width: 16px;
+  min-height: 16px;
+  margin: 0;
+}
+
+.check-field span {
+  display: inline;
+  margin: 0;
+}
+
 select,
 input {
   width: 100%;

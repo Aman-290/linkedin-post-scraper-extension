@@ -23,6 +23,7 @@ Use it responsibly and only for data you are allowed to access. LinkedIn may res
 - Scraping depth is configurable in the popup: latest N posts or until LinkedIn stops loading more posts.
 - Retry count and delay between profiles are configurable.
 - Individual queue items can be opened, retried, or removed.
+- Performance mode can block images, media, and fonts on LinkedIn while scraping to reduce RAM and network use.
 
 ## Files
 
@@ -58,6 +59,7 @@ Use it responsibly and only for data you are allowed to access. LinkedIn may res
    - Post limit: used only for Latest N posts.
    - Delay: pause between profiles.
    - Retries: automatic retries before an item is marked failed.
+   - Performance mode: blocks heavy LinkedIn media while the scraper is running.
 6. Click Save Settings.
 7. Click Start.
 
@@ -97,6 +99,7 @@ ProfileURL, ProfileType, PageName, Content, PostDate, RawTime, Likes, Comments, 
 
 - The default scraper depth is latest 30 posts.
 - "Until end" keeps scrolling until LinkedIn stops adding posts. Very large histories can take a long time.
+- Performance mode is not an official LinkedIn text-only page. It keeps LinkedIn's normal app running, but blocks images, media, and fonts and hides already-rendered media during scraping.
 - The background service worker owns the queue, downloads, and persistent state.
 - A periodic alarm helps resume queued work if Chrome suspends the service worker.
 - If LinkedIn asks for login or verification, the item is marked as an error.
