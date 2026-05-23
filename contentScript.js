@@ -10,11 +10,21 @@ var LINKEDIN_SCRAPER_STALL_MS = 10000;
 
 if (!globalThis.__linkedinScraperContentLoaded) {
   globalThis.__linkedinScraperContentLoaded = true;
+  globalThis.__linkedinScraperCancelledRuns = globalThis.__linkedinScraperCancelledRuns || new Set();
 
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action === "cancelLinkedInScrape") {
+      if (request.runId) {
+        globalThis.__linkedinScraperCancelledRuns.add(request.runId);
+      }
+      sendResponse({ ok: true });
+      return false;
+    }
+
     if (request.action !== "scrapeLinkedInPosts") return false;
 
     scrapeLinkedInPosts({
+      runId: request.runId || "",
       pageUrl: request.pageUrl || window.location.href,
       profileType: request.profileType || "",
       scrapeMode: request.scrapeMode === "all" ? "all" : "limit",
@@ -30,6 +40,7 @@ if (!globalThis.__linkedinScraperContentLoaded) {
 }
 
 async function scrapeLinkedInPosts(options) {
+  clearScrapeCancellation(options);
   await waitForDocumentReady();
   await waitForLinkedInShell();
 
@@ -78,6 +89,10 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
   while (attemptsSinceLastGrowth < maxAttempts && scrolls < LINKEDIN_SCRAPER_MAX_SCROLLS) {
     ensureStillOnScrapeSurface();
     collectVisiblePosts(collector);
+    if (isScrapeCancelled(options)) {
+      stoppedReason = "cancelled";
+      break;
+    }
     if (maxPosts && collector.results.length >= maxPosts) {
       stoppedReason = "target_reached";
       break;
@@ -91,13 +106,17 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
       break;
     }
 
-    sendHeartbeat(collector.results.length, maxPosts);
+    sendHeartbeat(collector.results.length, maxPosts, options.runId);
     expandVisiblePostText();
     if (options.performanceMode) {
       applyLightweightPageTweaks();
     }
 
     await scrollLikeHumanAndCollect(options, collector);
+    if (isScrapeCancelled(options)) {
+      stoppedReason = "cancelled";
+      break;
+    }
     if (maxPosts && collector.results.length >= maxPosts) {
       stoppedReason = "target_reached";
       break;
@@ -113,6 +132,10 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
 
     scrollToFeedBoundary();
     await waitAndCollect(options, collector);
+    if (isScrapeCancelled(options)) {
+      stoppedReason = "cancelled";
+      break;
+    }
     scrolls++;
 
     var newCollectedCount = collector.results.length;
@@ -149,8 +172,18 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
 
   collectVisiblePosts(collector);
   var finalCount = collector.results.length;
-  sendHeartbeat(maxPosts ? Math.min(finalCount, maxPosts) : finalCount, maxPosts);
+  sendHeartbeat(maxPosts ? Math.min(finalCount, maxPosts) : finalCount, maxPosts, options.runId);
   return stoppedReason;
+}
+
+function clearScrapeCancellation(options) {
+  if (options.runId) {
+    globalThis.__linkedinScraperCancelledRuns.delete(options.runId);
+  }
+}
+
+function isScrapeCancelled(options) {
+  return Boolean(options.runId && globalThis.__linkedinScraperCancelledRuns.has(options.runId));
 }
 
 function isProbablyAtFeedEnd() {
@@ -209,6 +242,7 @@ async function waitAndCollect(options, collector) {
   var waited = 0;
 
   while (waited < totalWait) {
+    if (isScrapeCancelled(options)) break;
     if (isTimeBudgetExceeded(collector)) break;
 
     await sleep(step);
@@ -228,6 +262,7 @@ async function scrollLikeHumanAndCollect(options, collector) {
   var distance = Math.max(Math.round(window.innerHeight * 0.65), 520);
 
   for (var i = 0; i < steps; i++) {
+    if (isScrapeCancelled(options)) break;
     if (isTimeBudgetExceeded(collector)) break;
 
     window.scrollBy(0, distance);
@@ -578,9 +613,10 @@ function isSafeExpandButton(button) {
   return /\bsee more\b|\bshow more\b|more text|expand/i.test(combined);
 }
 
-function sendHeartbeat(loadedPosts, maxPosts) {
+function sendHeartbeat(loadedPosts, maxPosts, runId) {
   chrome.runtime.sendMessage({
     action: "scrapeHeartbeat",
+    runId,
     loadedPosts,
     maxPosts: maxPosts || null,
   }).catch(() => {});

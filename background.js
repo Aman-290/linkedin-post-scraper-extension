@@ -22,6 +22,7 @@ var DEFAULT_SETTINGS = {
 var DEFAULT_STATE = {
   running: false,
   activeId: null,
+  activeRunId: null,
   scraperTabId: null,
   status: "Idle",
   settings: DEFAULT_SETTINGS,
@@ -199,8 +200,19 @@ async function startScraper() {
 
 async function pauseScraper() {
   var state = await getState();
+  await cancelActiveScrape(state, "pause");
   state.running = false;
-  state.status = state.activeId ? "Pausing after the current profile..." : "Paused";
+  state.items = state.items.map((item) => {
+    if (item.id !== state.activeId || item.status !== "running") return item;
+    return Object.assign({}, item, {
+      status: "queued",
+      message: "Paused",
+      updatedAt: new Date().toISOString(),
+    });
+  });
+  state.activeId = null;
+  state.activeRunId = null;
+  state.status = "Paused";
   appendLogToState(state, "info", state.status);
   await saveState(state);
   await applyPerformanceMode(false);
@@ -219,8 +231,10 @@ async function clearCompleted() {
 
 async function clearAll() {
   var state = await getState();
+  await cancelActiveScrape(state, "clear");
   state.running = false;
   state.activeId = null;
+  state.activeRunId = null;
   state.items = [];
   state.status = "Queue cleared.";
   appendLogToState(state, "warn", "Queue cleared by user.");
@@ -238,6 +252,8 @@ async function clearLogs() {
 }
 
 async function resetExtension() {
+  var currentState = await getState();
+  await cancelActiveScrape(currentState, "reset");
   await applyPerformanceMode(false);
   await storageClear();
   var state = cloneState(DEFAULT_STATE);
@@ -343,15 +359,18 @@ async function runQueueItem(itemId) {
   var settings = state.settings;
   var existingItem = state.items.find((entry) => entry.id === itemId);
   var nextAttempt = (existingItem && existingItem.attempts ? existingItem.attempts : 0) + 1;
+  var runId = createId();
 
   state = await updateItem(itemId, {
     status: "running",
     attempts: nextAttempt,
+    activeRunId: runId,
     message: "Opening LinkedIn activity page...",
     updatedAt: new Date().toISOString(),
   }, {
     running: true,
     activeId: itemId,
+    activeRunId: runId,
     status: "Opening LinkedIn activity page...",
   });
 
@@ -377,9 +396,14 @@ async function runQueueItem(itemId) {
       status: "Loading posts...",
     });
 
-    var response = await sendScrapeRequest(tabId, item, settings);
+    var response = await sendScrapeRequest(tabId, item, settings, runId);
     if (!response.ok) {
       throw new Error(response.error || "Content script failed to scrape the page.");
+    }
+
+    var currentState = await getState();
+    if (!isRunStillCurrent(currentState, itemId, runId)) {
+      return;
     }
 
     var rows = Array.isArray(response.data) ? response.data : [];
@@ -402,9 +426,11 @@ async function runQueueItem(itemId) {
       posts: rows.length,
       message,
       filename,
+      activeRunId: null,
       updatedAt: new Date().toISOString(),
     }, {
       activeId: null,
+      activeRunId: null,
       status: message,
     });
 
@@ -413,13 +439,20 @@ async function runQueueItem(itemId) {
     await saveState(doneState);
   } catch (err) {
     var errorMessage = getErrorMessage(err);
+    var currentState = await getState();
+    if (!isRunStillCurrent(currentState, itemId, runId)) {
+      return;
+    }
+
     if (!isNonRetriableScrapeError(errorMessage) && nextAttempt <= settings.retryCount) {
       await updateItem(itemId, {
         status: "queued",
+        activeRunId: null,
         message: `Retry ${nextAttempt}/${settings.retryCount}: ${errorMessage}`,
         updatedAt: new Date().toISOString(),
       }, {
         activeId: null,
+        activeRunId: null,
         status: `Retrying after error: ${errorMessage}`,
       });
 
@@ -436,15 +469,43 @@ async function runQueueItem(itemId) {
       posts: 0,
       message: errorMessage,
       filename,
+      activeRunId: null,
       updatedAt: new Date().toISOString(),
     }, {
       activeId: null,
+      activeRunId: null,
       status: `Error: ${errorMessage}`,
     });
 
     var errorState = await getState();
     appendLogToState(errorState, "error", `${item.profileUrl}: ${errorMessage}`);
     await saveState(errorState);
+  }
+}
+
+function isRunStillCurrent(state, itemId, runId) {
+  var item = state.items.find((entry) => entry.id === itemId);
+  return Boolean(
+    state.running &&
+    state.activeId === itemId &&
+    state.activeRunId === runId &&
+    item &&
+    item.status === "running" &&
+    item.activeRunId === runId
+  );
+}
+
+async function cancelActiveScrape(state, reason) {
+  if (!state || !state.scraperTabId || !state.activeRunId) return;
+
+  try {
+    await tabsSendMessage(state.scraperTabId, {
+      action: "cancelLinkedInScrape",
+      runId: state.activeRunId,
+      reason,
+    });
+  } catch (err) {
+    // The tab may have navigated or the content script may be gone. State guards still prevent stale writes.
   }
 }
 
@@ -473,6 +534,7 @@ async function updateRootState(rootPatch) {
 async function recordHeartbeat(message) {
   var state = await getState();
   if (!state.activeId) return;
+  if (message.runId && state.activeRunId && message.runId !== state.activeRunId) return;
 
   var target = message.maxPosts ? message.maxPosts : "end";
   state.status = `Loading posts (${message.loadedPosts || 0}/${target})...`;
@@ -548,9 +610,10 @@ function navigateAndWait(tabId, url, timeoutMs) {
   });
 }
 
-async function sendScrapeRequest(tabId, item, settings) {
+async function sendScrapeRequest(tabId, item, settings, runId) {
   var payload = {
     action: "scrapeLinkedInPosts",
+    runId,
     pageUrl: item.profileUrl,
     profileType: item.type,
     scrapeMode: settings.scrapeMode,
@@ -592,6 +655,8 @@ function getStoppedReasonText(reason) {
       return " (stopped after repeated no-progress checks)";
     case "time_budget":
       return " (time budget reached)";
+    case "cancelled":
+      return " (cancelled)";
     case "stalled":
       return " (stalled for 10 seconds)";
     case "max_scrolls":
