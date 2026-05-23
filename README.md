@@ -100,6 +100,7 @@ ProfileURL, ProfileType, PageName, Content, PostDate, RawTime, Likes, Comments, 
 - The default scraper depth is latest 30 posts.
 - "Until end" keeps scrolling until LinkedIn stops adding posts. Very large histories can take a long time.
 - Posts are collected incrementally while scrolling, so LinkedIn's virtualized feed cannot drop earlier posts from the final CSV.
+- Limited runs keep scrolling patiently until the requested post count is reached or a high no-progress safety limit is hit.
 - Performance mode is not an official LinkedIn text-only page. It keeps LinkedIn's normal app running, but blocks images, media, and fonts and hides already-rendered media during scraping.
 - The background service worker owns the queue, downloads, and persistent state.
 - A periodic alarm helps resume queued work if Chrome suspends the service worker.

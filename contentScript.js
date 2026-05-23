@@ -2,6 +2,7 @@
 
 var LINKEDIN_SCRAPER_MAX_POSTS = 30;
 var LINKEDIN_SCRAPER_MAX_SCROLLS = 800;
+var LINKEDIN_SCRAPER_LIMIT_NO_PROGRESS = 35;
 
 if (!globalThis.__linkedinScraperContentLoaded) {
   globalThis.__linkedinScraperContentLoaded = true;
@@ -58,7 +59,7 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
   var attemptsSinceLastGrowth = 0;
   var lastCollectedCount = collector.results.length;
   var lastHeight = 0;
-  var maxAttempts = options.scrapeMode === "all" ? 8 : 6;
+  var maxAttempts = options.scrapeMode === "all" ? 8 : LINKEDIN_SCRAPER_LIMIT_NO_PROGRESS;
   var scrolls = 0;
 
   while (attemptsSinceLastGrowth < maxAttempts && scrolls < LINKEDIN_SCRAPER_MAX_SCROLLS) {
@@ -70,6 +71,9 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
     if (options.performanceMode) {
       applyLightweightPageTweaks();
     }
+
+    await scrollLikeHumanAndCollect(options, collector);
+    if (maxPosts && collector.results.length >= maxPosts) break;
 
     scrollToFeedBoundary();
     await waitAndCollect(options, collector);
@@ -103,6 +107,26 @@ async function waitAndCollect(options, collector) {
 
     if (options.performanceMode) {
       applyLightweightPageTweaks();
+    }
+  }
+}
+
+async function scrollLikeHumanAndCollect(options, collector) {
+  var steps = options.scrapeMode === "all" ? 7 : 9;
+  var delay = options.scrapeMode === "all" ? 450 : 380;
+  var distance = Math.max(Math.round(window.innerHeight * 0.65), 520);
+
+  for (var i = 0; i < steps; i++) {
+    window.scrollBy(0, distance);
+    await sleep(delay);
+    collectVisiblePosts(collector);
+
+    if (options.performanceMode) {
+      applyLightweightPageTweaks();
+    }
+
+    if (options.maxPosts && collector.results.length >= options.maxPosts) {
+      break;
     }
   }
 }
@@ -222,10 +246,34 @@ function parsePostElement(postEl, collector) {
 function getPostKey(postEl, postUrl, rawTime, content) {
   if (postUrl) return postUrl;
 
-  var urn = postEl.getAttribute("data-urn") || postEl.getAttribute("data-id") || "";
+  var urn = getActivityUrn(postEl);
   if (urn) return urn;
 
-  return `${cleanText(rawTime)}::${cleanText(content).slice(0, 300)}`;
+  return `${cleanText(rawTime)}::${cleanText(content).slice(0, 500)}::${collectorSafeIndex(postEl)}`;
+}
+
+function getActivityUrn(postEl) {
+  var attributes = ["data-urn", "data-id", "data-activity-urn"];
+  for (var i = 0; i < attributes.length; i++) {
+    var directValue = postEl.getAttribute(attributes[i]);
+    if (directValue && /activity|urn:li:/i.test(directValue)) return directValue;
+  }
+
+  var urnEl = postEl.querySelector("[data-urn*='activity'], [data-id*='activity'], [data-activity-urn]");
+  if (!urnEl) return "";
+
+  for (var j = 0; j < attributes.length; j++) {
+    var nestedValue = urnEl.getAttribute(attributes[j]);
+    if (nestedValue && /activity|urn:li:/i.test(nestedValue)) return nestedValue;
+  }
+
+  return "";
+}
+
+function collectorSafeIndex(postEl) {
+  var postElements = getPostElements();
+  var index = postElements.indexOf(postEl);
+  return index >= 0 ? index : "";
 }
 
 function getPostElements() {
@@ -298,11 +346,19 @@ function getCommentCount(postEl) {
 }
 
 function getPostUrl(postEl) {
-  var link = postEl.querySelector("a[href*='/feed/update/'], a[href*='activity-']");
+  var link = postEl.querySelector([
+    "a[href*='/feed/update/']",
+    "a[href*='activity-']",
+    "a[href*='urn:li:activity']",
+    "a[href*='/posts/']",
+  ].join(", "));
   if (!link || !link.href) return "";
 
   try {
     var url = new URL(link.href);
+    if (url.pathname.includes("/posts/") && !url.pathname.includes("activity")) {
+      return "";
+    }
     url.search = "";
     url.hash = "";
     return url.href;
