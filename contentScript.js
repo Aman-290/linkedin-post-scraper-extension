@@ -4,6 +4,8 @@ var LINKEDIN_SCRAPER_MAX_POSTS = 30;
 var LINKEDIN_SCRAPER_MAX_SCROLLS = 800;
 var LINKEDIN_SCRAPER_LIMIT_NO_PROGRESS = 18;
 var LINKEDIN_SCRAPER_BOTTOM_STABLE_LIMIT = 5;
+var LINKEDIN_SCRAPER_LIMIT_RUNTIME_MS = 165000;
+var LINKEDIN_SCRAPER_FULL_RUNTIME_MS = 540000;
 
 if (!globalThis.__linkedinScraperContentLoaded) {
   globalThis.__linkedinScraperContentLoaded = true;
@@ -16,6 +18,7 @@ if (!globalThis.__linkedinScraperContentLoaded) {
       profileType: request.profileType || "",
       scrapeMode: request.scrapeMode === "all" ? "all" : "limit",
       maxPosts: request.scrapeMode === "all" ? null : (request.maxPosts || LINKEDIN_SCRAPER_MAX_POSTS),
+      maxRuntimeMs: request.maxRuntimeMs || (request.scrapeMode === "all" ? LINKEDIN_SCRAPER_FULL_RUNTIME_MS : LINKEDIN_SCRAPER_LIMIT_RUNTIME_MS),
       performanceMode: Boolean(request.performanceMode),
     })
       .then((result) => sendResponse({ ok: true, data: result.data, meta: result.meta }))
@@ -41,8 +44,10 @@ async function scrapeLinkedInPosts(options) {
   await sleep(1000);
 
   var collector = createPostCollector(options);
+  collector.startedAt = Date.now();
+  collector.deadlineAt = collector.startedAt + options.maxRuntimeMs;
   collectVisiblePosts(collector);
-  await scrollUntilDoneWithHeartbeat(options, collector);
+  var stoppedReason = await scrollUntilDoneWithHeartbeat(options, collector);
 
   var posts = getCollectedPosts(collector, options.maxPosts);
   return {
@@ -51,6 +56,8 @@ async function scrapeLinkedInPosts(options) {
       loadedPosts: getPostElements().length,
       returnedPosts: posts.length,
       url: window.location.href,
+      stoppedReason,
+      elapsedMs: Date.now() - collector.startedAt,
     },
   };
 }
@@ -64,10 +71,19 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
   var maxAttempts = options.scrapeMode === "all" ? 8 : LINKEDIN_SCRAPER_LIMIT_NO_PROGRESS;
   var scrolls = 0;
 
+  var stoppedReason = "unknown";
+
   while (attemptsSinceLastGrowth < maxAttempts && scrolls < LINKEDIN_SCRAPER_MAX_SCROLLS) {
     ensureStillOnScrapeSurface();
     collectVisiblePosts(collector);
-    if (maxPosts && collector.results.length >= maxPosts) break;
+    if (maxPosts && collector.results.length >= maxPosts) {
+      stoppedReason = "target_reached";
+      break;
+    }
+    if (isTimeBudgetExceeded(collector)) {
+      stoppedReason = "time_budget";
+      break;
+    }
 
     sendHeartbeat(collector.results.length, maxPosts);
     expandVisiblePostText();
@@ -76,7 +92,14 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
     }
 
     await scrollLikeHumanAndCollect(options, collector);
-    if (maxPosts && collector.results.length >= maxPosts) break;
+    if (maxPosts && collector.results.length >= maxPosts) {
+      stoppedReason = "target_reached";
+      break;
+    }
+    if (isTimeBudgetExceeded(collector)) {
+      stoppedReason = "time_budget";
+      break;
+    }
 
     scrollToFeedBoundary();
     await waitAndCollect(options, collector);
@@ -98,6 +121,7 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
     if (maxPosts && collector.results.length < maxPosts && isProbablyAtFeedEnd()) {
       stableBottomCycles++;
       if (hasExplicitFeedEndText() || stableBottomCycles >= LINKEDIN_SCRAPER_BOTTOM_STABLE_LIMIT) {
+        stoppedReason = hasExplicitFeedEndText() ? "explicit_end" : "stable_end";
         break;
       }
     } else if (grew || !isNearPageBottom()) {
@@ -105,9 +129,18 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
     }
   }
 
+  if (stoppedReason === "unknown") {
+    if (scrolls >= LINKEDIN_SCRAPER_MAX_SCROLLS) {
+      stoppedReason = "max_scrolls";
+    } else if (attemptsSinceLastGrowth >= maxAttempts) {
+      stoppedReason = "no_progress_limit";
+    }
+  }
+
   collectVisiblePosts(collector);
   var finalCount = collector.results.length;
   sendHeartbeat(maxPosts ? Math.min(finalCount, maxPosts) : finalCount, maxPosts);
+  return stoppedReason;
 }
 
 function isProbablyAtFeedEnd() {
@@ -166,6 +199,8 @@ async function waitAndCollect(options, collector) {
   var waited = 0;
 
   while (waited < totalWait) {
+    if (isTimeBudgetExceeded(collector)) break;
+
     await sleep(step);
     waited += step;
     collectVisiblePosts(collector);
@@ -182,6 +217,8 @@ async function scrollLikeHumanAndCollect(options, collector) {
   var distance = Math.max(Math.round(window.innerHeight * 0.65), 520);
 
   for (var i = 0; i < steps; i++) {
+    if (isTimeBudgetExceeded(collector)) break;
+
     window.scrollBy(0, distance);
     await sleep(delay);
     collectVisiblePosts(collector);
@@ -194,6 +231,10 @@ async function scrollLikeHumanAndCollect(options, collector) {
       break;
     }
   }
+}
+
+function isTimeBudgetExceeded(collector) {
+  return collector.deadlineAt && Date.now() >= collector.deadlineAt;
 }
 
 function scrollToFeedBoundary() {

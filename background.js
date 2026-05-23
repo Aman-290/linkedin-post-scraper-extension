@@ -6,6 +6,8 @@ var MAX_LOGS = 160;
 var NAVIGATION_TIMEOUT_MS = 45000;
 var SCRAPE_TIMEOUT_MS = 240000;
 var FULL_SCRAPE_TIMEOUT_MS = 600000;
+var LIMITED_SCRAPE_RUNTIME_MS = 165000;
+var FULL_SCRAPE_RUNTIME_MS = 540000;
 var isProcessingQueue = false;
 var PERFORMANCE_RULE_IDS = [9101, 9102, 9103];
 
@@ -381,13 +383,17 @@ async function runQueueItem(itemId) {
     }
 
     var rows = Array.isArray(response.data) ? response.data : [];
+    var meta = response.meta || {};
     rows = rows.map((row) => Object.assign({}, row, {
       scrapeMode: settings.scrapeMode === "all" ? "until end" : `limit ${settings.postLimit}`,
       attempt: nextAttempt,
     }));
     var status = rows.length ? "done" : "no_posts";
-    var message = rows.length ? `Saved ${rows.length} post${rows.length === 1 ? "" : "s"}.` : "No posts found.";
-    var csvRows = rows.length ? rows : [createStatusRow(item, "no post", "No posts found")];
+    var reasonText = getStoppedReasonText(meta.stoppedReason);
+    var message = rows.length
+      ? `Saved ${rows.length} post${rows.length === 1 ? "" : "s"}${reasonText}.`
+      : `No posts found${reasonText}.`;
+    var csvRows = rows.length ? rows : [createStatusRow(item, "no post", message)];
     var filename = getCsvFilename(item, status);
 
     await downloadCSV(generateCSV(csvRows), filename);
@@ -407,7 +413,7 @@ async function runQueueItem(itemId) {
     await saveState(doneState);
   } catch (err) {
     var errorMessage = getErrorMessage(err);
-    if (nextAttempt <= settings.retryCount) {
+    if (!isNonRetriableScrapeError(errorMessage) && nextAttempt <= settings.retryCount) {
       await updateItem(itemId, {
         status: "queued",
         message: `Retry ${nextAttempt}/${settings.retryCount}: ${errorMessage}`,
@@ -440,6 +446,10 @@ async function runQueueItem(itemId) {
     appendLogToState(errorState, "error", `${item.profileUrl}: ${errorMessage}`);
     await saveState(errorState);
   }
+}
+
+function isNonRetriableScrapeError(message) {
+  return /scraping timed out|navigated away from the posts feed/i.test(message || "");
 }
 
 async function updateItem(itemId, itemPatch, rootPatch) {
@@ -545,6 +555,7 @@ async function sendScrapeRequest(tabId, item, settings) {
     profileType: item.type,
     scrapeMode: settings.scrapeMode,
     maxPosts: settings.scrapeMode === "all" ? null : settings.postLimit,
+    maxRuntimeMs: settings.scrapeMode === "all" ? FULL_SCRAPE_RUNTIME_MS : LIMITED_SCRAPE_RUNTIME_MS,
     performanceMode: Boolean(settings.performanceMode),
   };
   var timeoutMs = settings.scrapeMode === "all" ? FULL_SCRAPE_TIMEOUT_MS : SCRAPE_TIMEOUT_MS;
@@ -552,9 +563,39 @@ async function sendScrapeRequest(tabId, item, settings) {
   try {
     return await withTimeout(tabsSendMessage(tabId, payload), timeoutMs, "Scraping timed out.");
   } catch (err) {
+    if (!shouldRetryAfterInjectingContentScript(err)) {
+      throw err;
+    }
+
     await chromeScriptingExecuteScript({ target: { tabId }, files: ["contentScript.js"] });
     await sleep(1000);
     return withTimeout(tabsSendMessage(tabId, payload), timeoutMs, "Scraping timed out.");
+  }
+}
+
+function shouldRetryAfterInjectingContentScript(err) {
+  var message = getErrorMessage(err).toLowerCase();
+  return message.includes("receiving end does not exist") ||
+    message.includes("could not establish connection") ||
+    message.includes("no response from content script");
+}
+
+function getStoppedReasonText(reason) {
+  switch (reason) {
+    case "target_reached":
+      return "";
+    case "explicit_end":
+      return " (end of feed detected)";
+    case "stable_end":
+      return " (stable end of feed detected)";
+    case "no_progress_limit":
+      return " (stopped after repeated no-progress checks)";
+    case "time_budget":
+      return " (time budget reached)";
+    case "max_scrolls":
+      return " (scroll safety limit reached)";
+    default:
+      return "";
   }
 }
 
