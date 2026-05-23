@@ -1,0 +1,16 @@
+[
+  "https://www.linkedin.com/company/coldlabs",
+  "https://www.linkedin.com/in/juriahartmans/",
+  "https://www.linkedin.com/in/vedikakhatri",
+  "https://www.linkedin.com/in/delaguardianick/",
+  "https://www.linkedin.com/in/alex-vacca/",
+  "https://www.linkedin.com/in/mathieu-joachim-63b77148/",
+  "https://www.linkedin.com/in/giovanni-97-00/",
+  "https://www.linkedin.com/in/julien-lieben-ab7b36253/",
+  "https://www.linkedin.com/in/nilrasmussen/",
+  "https://www.linkedin.com/in/araujojuan/",
+  "https://www.linkedin.com/in/lucacarrese/",
+  "https://www.linkedin.com/in/michel-lieben/",
+  "https://www.linkedin.com/in/kenny-damian-90aba221a/",
+  "https://www.linkedin.com/in/tankots/"
+  ]

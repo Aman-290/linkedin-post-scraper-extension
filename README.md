@@ -1,0 +1,110 @@
+# LinkedIn Recent Posts Scraper Extension
+
+Chrome extension for exporting recent or full available post history from LinkedIn personal profiles and company pages.
+
+Use it responsibly and only for data you are allowed to access. LinkedIn may restrict automated collection under its terms or rate-limit suspicious activity.
+
+## What changed
+
+- No more `chunk.txt` workflow. Add LinkedIn URLs directly in the popup.
+- The queue, status, counts, and logs persist in `chrome.storage.local`.
+- Personal profiles are sent to `/recent-activity/all/`.
+- Company, school, and showcase pages are sent to `/posts/?feedView=all`.
+- Input is normalized before scraping:
+  - `linkedin.com/in/name`
+  - `https://www.linkedin.com/in/name/`
+  - `/in/name/recent-activity/all/`
+  - `company/company-name`
+  - URLs with query strings or trailing slashes
+  - JSON arrays and pasted comma/newline lists
+- Duplicate normalized profiles are ignored.
+- Each profile exports a CSV into the `linkedin-scraper/` downloads folder.
+- Errors and no-post cases produce a status CSV instead of silently failing.
+- Scraping depth is configurable in the popup: latest N posts or until LinkedIn stops loading more posts.
+- Retry count and delay between profiles are configurable.
+- Individual queue items can be opened, retried, or removed.
+
+## Files
+
+```text
+.
+|-- manifest.json
+|-- background.js
+|-- popup.html
+|-- popup.css
+|-- popup.js
+|-- contentScript.js
+|-- chunk.txt
+```
+
+`chunk.txt` is left in the folder for compatibility with the original project, but the extension no longer reads it.
+
+## Installation
+
+1. Open Chrome and go to `chrome://extensions`.
+2. Enable Developer mode.
+3. Click Load unpacked.
+4. Select this extension folder.
+5. If you already had the old version loaded, click Reload on the extension card.
+
+## Usage
+
+1. Make sure you are logged into LinkedIn in the same Chrome profile.
+2. Click the extension icon.
+3. Paste one or more LinkedIn personal or company URLs into the Profiles box.
+4. Click Add.
+5. Set the run settings:
+   - Depth: Latest N posts or Until end.
+   - Post limit: used only for Latest N posts.
+   - Delay: pause between profiles.
+   - Retries: automatic retries before an item is marked failed.
+6. Click Save Settings.
+7. Click Start.
+
+The extension opens or reuses a LinkedIn tab, visits the normalized activity/posts page, scrolls until the selected depth is reached or the page stops growing, and downloads one CSV per profile.
+
+You can close and reopen the popup while scraping. The queue state, current status, completed items, issues, and logs will still be shown.
+
+## Supported URL Types
+
+Personal profile examples:
+
+```text
+https://www.linkedin.com/in/example
+linkedin.com/in/example/
+/in/example/recent-activity/all/
+example
+```
+
+Company-like page examples:
+
+```text
+https://www.linkedin.com/company/example-company
+linkedin.com/school/example-school/
+/showcase/example-showcase/posts/
+company/example-company
+```
+
+A bare value like `example` is treated as a personal profile slug and normalized to `https://www.linkedin.com/in/example/`.
+
+## CSV Columns
+
+```text
+ProfileURL, ProfileType, PageName, Content, PostDate, RawTime, Likes, Comments, PostURL, ScrapeMode, Attempt, Status, Message
+```
+
+## Reliability Notes
+
+- The default scraper depth is latest 30 posts.
+- "Until end" keeps scrolling until LinkedIn stops adding posts. Very large histories can take a long time.
+- The background service worker owns the queue, downloads, and persistent state.
+- A periodic alarm helps resume queued work if Chrome suspends the service worker.
+- If LinkedIn asks for login or verification, the item is marked as an error.
+- If LinkedIn changes its DOM classes, update selectors in `contentScript.js`.
+
+## Troubleshooting
+
+- If nothing scrapes, open LinkedIn manually and confirm you are logged in.
+- If a personal profile returns no posts, check that the profile has visible activity at `/recent-activity/all/`.
+- If downloads do not appear, check Chrome download permissions and the `linkedin-scraper/` folder.
+- If the UI shows stale state after code changes, reload the extension from `chrome://extensions`.

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>LinkedIn Scraper</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div>
+        <h1>LinkedIn Scraper</h1>
+        <p id="statusText">Loading...</p>
+      </div>
+      <span id="runBadge" class="badge">Idle</span>
+    </header>
+
+    <section class="panel">
+      <label for="profileInput">Profiles</label>
+      <textarea id="profileInput" rows="6" spellcheck="false" placeholder="https://www.linkedin.com/in/example&#10;linkedin.com/company/example-company&#10;/in/another-person/"></textarea>
+      <div class="button-row">
+        <button id="addBtn" class="primary" type="button">Add</button>
+        <button id="startBtn" type="button">Start</button>
+        <button id="pauseBtn" type="button">Pause</button>
+      </div>
+      <div class="button-row secondary">
+        <button id="retryBtn" type="button">Retry Failed</button>
+        <button id="clearDoneBtn" type="button">Clear Done</button>
+        <button id="clearAllBtn" type="button">Clear All</button>
+      </div>
+      <p id="inputFeedback" class="feedback"></p>
+    </section>
+
+    <section class="panel settings-panel">
+      <div class="section-head">
+        <h2>Run Settings</h2>
+        <span id="settingsSummary">Latest 30</span>
+      </div>
+      <div class="settings-grid">
+        <label class="field">
+          <span>Depth</span>
+          <select id="scrapeMode">
+            <option value="limit">Latest N posts</option>
+            <option value="all">Until end</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Post limit</span>
+          <input id="postLimit" type="number" min="1" max="5000" step="1" value="30">
+        </label>
+        <label class="field">
+          <span>Delay</span>
+          <input id="delaySeconds" type="number" min="0" max="120" step="1" value="2">
+        </label>
+        <label class="field">
+          <span>Retries</span>
+          <input id="retryCount" type="number" min="0" max="5" step="1" value="1">
+        </label>
+      </div>
+      <button id="saveSettingsBtn" type="button">Save Settings</button>
+    </section>
+
+    <section class="stats" aria-label="Queue summary">
+      <div>
+        <strong id="queuedCount">0</strong>
+        <span>Queued</span>
+      </div>
+      <div>
+        <strong id="runningCount">0</strong>
+        <span>Running</span>
+      </div>
+      <div>
+        <strong id="doneCount">0</strong>
+        <span>Done</span>
+      </div>
+      <div>
+        <strong id="errorCount">0</strong>
+        <span>Issues</span>
+      </div>
+    </section>
+
+    <section class="panel queue-panel">
+      <div class="section-head">
+        <h2>Queue</h2>
+        <span id="queueMeta">0 profiles</span>
+      </div>
+      <div id="queueList" class="queue-list"></div>
+    </section>
+
+    <section class="panel log-panel">
+      <div class="section-head">
+        <h2>Log</h2>
+        <span id="updatedAt">Not updated</span>
+      </div>
+      <div id="logList" class="log-list"></div>
+      <button id="clearLogsBtn" class="full-width" type="button">Clear Logs</button>
+    </section>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>

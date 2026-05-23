@@ -1,0 +1,345 @@
+// contentScript.js
+
+var LINKEDIN_SCRAPER_MAX_POSTS = 30;
+var LINKEDIN_SCRAPER_MAX_SCROLLS = 800;
+
+if (!globalThis.__linkedinScraperContentLoaded) {
+  globalThis.__linkedinScraperContentLoaded = true;
+
+  chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action !== "scrapeLinkedInPosts") return false;
+
+    scrapeLinkedInPosts({
+      pageUrl: request.pageUrl || window.location.href,
+      profileType: request.profileType || "",
+      scrapeMode: request.scrapeMode === "all" ? "all" : "limit",
+      maxPosts: request.scrapeMode === "all" ? null : (request.maxPosts || LINKEDIN_SCRAPER_MAX_POSTS),
+    })
+      .then((result) => sendResponse({ ok: true, data: result.data, meta: result.meta }))
+      .catch((err) => sendResponse({ ok: false, error: getErrorMessage(err), data: [] }));
+
+    return true;
+  });
+}
+
+async function scrapeLinkedInPosts(options) {
+  await waitForDocumentReady();
+  await waitForLinkedInShell();
+
+  if (isLoginOrChallengePage()) {
+    throw new Error("LinkedIn is asking for sign-in or verification.");
+  }
+
+  await scrollUntilDoneWithHeartbeat(options);
+
+  var posts = scrapePosts(options.pageUrl, options.profileType, options.maxPosts);
+  return {
+    data: posts,
+    meta: {
+      loadedPosts: getPostElements().length,
+      returnedPosts: posts.length,
+      url: window.location.href,
+    },
+  };
+}
+
+async function scrollUntilDoneWithHeartbeat(options) {
+  var maxPosts = options.maxPosts;
+  var attemptsSinceLastGrowth = 0;
+  var lastPostCount = 0;
+  var lastHeight = 0;
+  var maxAttempts = options.scrapeMode === "all" ? 6 : 4;
+  var scrolls = 0;
+
+  while (attemptsSinceLastGrowth < maxAttempts && scrolls < LINKEDIN_SCRAPER_MAX_SCROLLS) {
+    var loadedPosts = getPostElements().length;
+    if (maxPosts && loadedPosts >= maxPosts) break;
+
+    sendHeartbeat(loadedPosts, maxPosts);
+    clickSeeMoreButtons();
+    window.scrollTo(0, document.body.scrollHeight);
+    await sleep(options.scrapeMode === "all" ? 3000 : 2500);
+    scrolls++;
+
+    var newPostCount = getPostElements().length;
+    var newHeight = document.body.scrollHeight;
+    if (newPostCount <= lastPostCount && newHeight === lastHeight) {
+      attemptsSinceLastGrowth++;
+    } else {
+      attemptsSinceLastGrowth = 0;
+      lastPostCount = newPostCount;
+      lastHeight = newHeight;
+    }
+  }
+
+  var finalCount = getPostElements().length;
+  sendHeartbeat(maxPosts ? Math.min(finalCount, maxPosts) : finalCount, maxPosts);
+}
+
+function scrapePosts(pageUrl, profileType, maxPosts) {
+  var pageName = getPageName();
+  var seen = new Set();
+  var results = [];
+
+  var postElements = maxPosts ? getPostElements().slice(0, maxPosts) : getPostElements();
+  postElements.forEach((postEl) => {
+    try {
+      var postUrl = getPostUrl(postEl);
+      var dedupeKey = postUrl || getText(postEl).slice(0, 200);
+      if (seen.has(dedupeKey)) return;
+      seen.add(dedupeKey);
+
+      var rawTime = getFirstText(postEl, [
+        ".update-components-actor__sub-description span",
+        ".update-components-actor__sub-description",
+        ".feed-shared-actor__sub-description span",
+        "a[href*='/feed/update/'] span[aria-hidden='true']",
+        "span[aria-hidden='true']",
+      ]) || "Unknown";
+
+      results.push({
+        pageUrl,
+        profileType,
+        pageName,
+        content: getPostContent(postEl),
+        postDate: convertRelativeTime(rawTime),
+        rawTime: cleanText(rawTime),
+        likes: getReactionCount(postEl),
+        comments: getCommentCount(postEl),
+        postUrl,
+        status: "ok",
+        message: "",
+      });
+    } catch (err) {
+      console.warn("Error parsing LinkedIn post:", err);
+    }
+  });
+
+  return results;
+}
+
+function getPostElements() {
+  var selectors = [
+    "div.feed-shared-update-v2",
+    "div.occludable-update",
+    "li.profile-creator-shared-feed-update__container",
+    "div[data-urn*='activity']",
+  ];
+  var elements = [];
+  var seen = new Set();
+
+  selectors.forEach((selector) => {
+    document.querySelectorAll(selector).forEach((el) => {
+      var postEl = el.closest("div.feed-shared-update-v2, div.occludable-update, li.profile-creator-shared-feed-update__container, div[data-urn*='activity']") || el;
+      if (seen.has(postEl)) return;
+      if (!isVisible(postEl)) return;
+      if (!looksLikePost(postEl)) return;
+      seen.add(postEl);
+      elements.push(postEl);
+    });
+  });
+
+  return elements;
+}
+
+function looksLikePost(el) {
+  var text = getText(el);
+  if (text.length < 12) return false;
+  if (el.querySelector(".update-components-text, .feed-shared-update-v2__description, a[href*='/feed/update/']")) return true;
+  return /like|comment|repost|reaction|followers?|connections?/i.test(text);
+}
+
+function getPostContent(postEl) {
+  clickSeeMoreButtons(postEl);
+  var content = getFirstText(postEl, [
+    ".update-components-text",
+    ".feed-shared-update-v2__description",
+    ".feed-shared-inline-show-more-text",
+    ".break-words",
+  ]);
+
+  if (!content) {
+    content = getText(postEl)
+      .split(/\n+/)
+      .filter((line) => !/^(like|comment|repost|send|share)$/i.test(line.trim()))
+      .slice(0, 12)
+      .join(" ");
+  }
+
+  return cleanText(content || "No content found");
+}
+
+function getReactionCount(postEl) {
+  var text = getFirstText(postEl, [
+    ".social-details-social-counts__reactions-count",
+    "button[aria-label*='reaction']",
+    "span.social-details-social-counts__social-proof-text",
+  ]);
+  return cleanCount(text);
+}
+
+function getCommentCount(postEl) {
+  var text = getFirstText(postEl, [
+    ".social-details-social-counts__comments",
+    "button[aria-label*='comment']",
+    "li.social-details-social-counts__comments",
+  ]);
+  return cleanCount(text);
+}
+
+function getPostUrl(postEl) {
+  var link = postEl.querySelector("a[href*='/feed/update/'], a[href*='activity-']");
+  if (!link || !link.href) return "";
+
+  try {
+    var url = new URL(link.href);
+    url.search = "";
+    url.hash = "";
+    return url.href;
+  } catch (err) {
+    return link.href;
+  }
+}
+
+function getPageName() {
+  var name = getFirstText(document, [
+    "h1.text-heading-xlarge",
+    ".pv-text-details__left-panel h1",
+    ".org-top-card-summary__title",
+    ".org-top-card-primary-content__title",
+    "main h1",
+  ]);
+
+  if (name) return cleanText(name);
+
+  return cleanText(document.title.replace("| LinkedIn", "").replace("Posts", "").trim());
+}
+
+function getFirstText(root, selectors) {
+  for (var i = 0; i < selectors.length; i++) {
+    var el = root.querySelector(selectors[i]);
+    if (el && getText(el)) {
+      return getText(el);
+    }
+  }
+  return "";
+}
+
+function getText(el) {
+  return (el && el.innerText ? el.innerText : "").trim();
+}
+
+function clickSeeMoreButtons(root) {
+  var scope = root || document;
+  scope.querySelectorAll("button, span").forEach((el) => {
+    var text = getText(el).toLowerCase();
+    if (text === "...see more" || text === "see more" || text === "show more") {
+      try {
+        el.click();
+      } catch (err) {
+        // Non-critical. The fallback text extraction still works.
+      }
+    }
+  });
+}
+
+function sendHeartbeat(loadedPosts, maxPosts) {
+  chrome.runtime.sendMessage({
+    action: "scrapeHeartbeat",
+    loadedPosts,
+    maxPosts: maxPosts || null,
+  }).catch(() => {});
+}
+
+function isVisible(el) {
+  var rect = el.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+function isLoginOrChallengePage() {
+  var url = window.location.href;
+  var title = document.title || "";
+  return /\/login|checkpoint|challenge/i.test(url) || /sign in|security verification/i.test(title);
+}
+
+async function waitForDocumentReady() {
+  if (document.readyState === "complete" || document.readyState === "interactive") return;
+  await new Promise((resolve) => {
+    document.addEventListener("DOMContentLoaded", resolve, { once: true });
+  });
+}
+
+async function waitForLinkedInShell() {
+  var maxWaitMs = 15000;
+  var started = Date.now();
+  while (Date.now() - started < maxWaitMs) {
+    if (document.querySelector("main") || getPostElements().length) return;
+    await sleep(500);
+  }
+}
+
+function cleanCount(value) {
+  var text = cleanText(value || "0").toLowerCase();
+  var match = text.match(/([\d,.]+)\s*([kmb])?/i);
+  if (!match) return "0";
+
+  var number = parseFloat(match[1].replace(/,/g, ""));
+  if (!Number.isFinite(number)) return "0";
+
+  var suffix = (match[2] || "").toLowerCase();
+  if (suffix === "k") number *= 1000;
+  if (suffix === "m") number *= 1000000;
+  if (suffix === "b") number *= 1000000000;
+
+  return String(Math.round(number));
+}
+
+function convertRelativeTime(timeString) {
+  var cleaned = cleanText(timeString).toLowerCase();
+  if (!cleaned || cleaned === "unknown") return "Unknown";
+
+  var now = new Date();
+  if (/now|just now/.test(cleaned)) return formatDate(now);
+
+  var match = cleaned.match(/(\d+)\s*(mo|month|months|min|mins|m|w|week|weeks|d|day|days|y|yr|year|years|h|hr|hour|hours)/i);
+  if (!match) return "Unknown";
+
+  var value = parseInt(match[1], 10);
+  var unit = match[2].toLowerCase();
+
+  if (unit === "mo" || unit.startsWith("month")) now.setMonth(now.getMonth() - value);
+  else if (unit === "m" || unit.startsWith("min")) now.setMinutes(now.getMinutes() - value);
+  else if (unit === "w" || unit.startsWith("week")) now.setDate(now.getDate() - value * 7);
+  else if (unit === "d" || unit.startsWith("day")) now.setDate(now.getDate() - value);
+  else if (unit === "y" || unit === "yr" || unit.startsWith("year")) now.setFullYear(now.getFullYear() - value);
+  else if (unit === "h" || unit === "hr" || unit.startsWith("hour")) now.setHours(now.getHours() - value);
+  else return "Unknown";
+
+  return formatDate(now);
+}
+
+function formatDate(dateObj) {
+  var yyyy = dateObj.getFullYear();
+  var mm = String(dateObj.getMonth() + 1).padStart(2, "0");
+  var dd = String(dateObj.getDate()).padStart(2, "0");
+  var hh = String(dateObj.getHours()).padStart(2, "0");
+  var min = String(dateObj.getMinutes()).padStart(2, "0");
+  var ss = String(dateObj.getSeconds()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`;
+}
+
+function cleanText(str) {
+  return String(str || "")
+    .replace(/[^\x00-\x7F]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function getErrorMessage(err) {
+  if (!err) return "Unknown error.";
+  return err.message || String(err);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

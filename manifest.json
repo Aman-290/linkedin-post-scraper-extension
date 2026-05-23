@@ -1,0 +1,41 @@
+{
+  "name": "LinkedIn Recent Posts Scraper",
+  "version": "2.0",
+  "manifest_version": 3,
+  "description": "Queue LinkedIn profiles or company pages from the popup and export up to 30 recent posts per page.",
+
+  "permissions": [
+    "alarms",
+    "downloads",
+    "tabs",
+    "scripting",
+    "activeTab",
+    "storage"
+  ],
+
+  "host_permissions": [
+    "*://www.linkedin.com/*"
+  ],
+
+  "action": {
+    "default_popup": "popup.html"
+  },
+
+  "background": {
+    "service_worker": "background.js"
+  },
+
+  "content_scripts": [
+    {
+      "matches": ["*://www.linkedin.com/*"],
+      "js": ["contentScript.js"]
+    }
+  ],
+
+  "web_accessible_resources": [
+    {
+      "resources": ["chunk.txt"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}
