@@ -58,8 +58,7 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
   var attemptsSinceLastGrowth = 0;
   var lastCollectedCount = collector.results.length;
   var lastHeight = 0;
-  var lastScrollY = -1;
-  var maxAttempts = options.scrapeMode === "all" ? 6 : 4;
+  var maxAttempts = options.scrapeMode === "all" ? 8 : 6;
   var scrolls = 0;
 
   while (attemptsSinceLastGrowth < maxAttempts && scrolls < LINKEDIN_SCRAPER_MAX_SCROLLS) {
@@ -72,21 +71,18 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
       applyLightweightPageTweaks();
     }
 
-    scrollFeedForward();
-    await sleep(options.scrapeMode === "all" ? 3000 : 2500);
-    collectVisiblePosts(collector);
+    scrollToFeedBoundary();
+    await waitAndCollect(options, collector);
     scrolls++;
 
     var newCollectedCount = collector.results.length;
     var newHeight = document.body.scrollHeight;
-    var newScrollY = window.scrollY;
-    if (newCollectedCount <= lastCollectedCount && newHeight === lastHeight && newScrollY === lastScrollY) {
+    if (newCollectedCount <= lastCollectedCount && newHeight === lastHeight) {
       attemptsSinceLastGrowth++;
     } else {
       attemptsSinceLastGrowth = 0;
       lastCollectedCount = newCollectedCount;
       lastHeight = newHeight;
-      lastScrollY = newScrollY;
     }
   }
 
@@ -95,14 +91,31 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
   sendHeartbeat(maxPosts ? Math.min(finalCount, maxPosts) : finalCount, maxPosts);
 }
 
-function scrollFeedForward() {
-  var distance = Math.max(Math.round(window.innerHeight * 0.85), 700);
-  var beforeY = window.scrollY;
-  window.scrollBy(0, distance);
+async function waitAndCollect(options, collector) {
+  var totalWait = options.scrapeMode === "all" ? 3600 : 2800;
+  var step = 400;
+  var waited = 0;
 
-  if (window.scrollY === beforeY) {
-    window.scrollTo(0, document.body.scrollHeight);
+  while (waited < totalWait) {
+    await sleep(step);
+    waited += step;
+    collectVisiblePosts(collector);
+
+    if (options.performanceMode) {
+      applyLightweightPageTweaks();
+    }
   }
+}
+
+function scrollToFeedBoundary() {
+  var postElements = getPostElements();
+  var lastPost = postElements[postElements.length - 1];
+
+  if (lastPost && lastPost.scrollIntoView) {
+    lastPost.scrollIntoView({ block: "end", inline: "nearest" });
+  }
+
+  window.scrollTo(0, document.body.scrollHeight);
 }
 
 function applyLightweightPageTweaks() {
