@@ -2,7 +2,8 @@
 
 var LINKEDIN_SCRAPER_MAX_POSTS = 30;
 var LINKEDIN_SCRAPER_MAX_SCROLLS = 800;
-var LINKEDIN_SCRAPER_LIMIT_NO_PROGRESS = 35;
+var LINKEDIN_SCRAPER_LIMIT_NO_PROGRESS = 18;
+var LINKEDIN_SCRAPER_BOTTOM_STABLE_LIMIT = 5;
 
 if (!globalThis.__linkedinScraperContentLoaded) {
   globalThis.__linkedinScraperContentLoaded = true;
@@ -57,6 +58,7 @@ async function scrapeLinkedInPosts(options) {
 async function scrollUntilDoneWithHeartbeat(options, collector) {
   var maxPosts = options.maxPosts;
   var attemptsSinceLastGrowth = 0;
+  var stableBottomCycles = 0;
   var lastCollectedCount = collector.results.length;
   var lastHeight = 0;
   var maxAttempts = options.scrapeMode === "all" ? 8 : LINKEDIN_SCRAPER_LIMIT_NO_PROGRESS;
@@ -82,18 +84,73 @@ async function scrollUntilDoneWithHeartbeat(options, collector) {
 
     var newCollectedCount = collector.results.length;
     var newHeight = document.body.scrollHeight;
-    if (newCollectedCount <= lastCollectedCount && newHeight === lastHeight) {
+    var grew = newCollectedCount > lastCollectedCount || newHeight > lastHeight + 40;
+
+    if (!grew) {
       attemptsSinceLastGrowth++;
     } else {
       attemptsSinceLastGrowth = 0;
+      stableBottomCycles = 0;
       lastCollectedCount = newCollectedCount;
       lastHeight = newHeight;
+    }
+
+    if (maxPosts && collector.results.length < maxPosts && isProbablyAtFeedEnd()) {
+      stableBottomCycles++;
+      if (hasExplicitFeedEndText() || stableBottomCycles >= LINKEDIN_SCRAPER_BOTTOM_STABLE_LIMIT) {
+        break;
+      }
+    } else if (grew || !isNearPageBottom()) {
+      stableBottomCycles = 0;
     }
   }
 
   collectVisiblePosts(collector);
   var finalCount = collector.results.length;
   sendHeartbeat(maxPosts ? Math.min(finalCount, maxPosts) : finalCount, maxPosts);
+}
+
+function isProbablyAtFeedEnd() {
+  return isNearPageBottom() && !isLinkedInLoadingMore();
+}
+
+function isNearPageBottom() {
+  var scrollBottom = window.scrollY + window.innerHeight;
+  var pageHeight = Math.max(
+    document.body.scrollHeight,
+    document.documentElement ? document.documentElement.scrollHeight : 0
+  );
+
+  return pageHeight - scrollBottom < Math.max(220, window.innerHeight * 0.25);
+}
+
+function isLinkedInLoadingMore() {
+  var loaderSelectors = [
+    ".artdeco-loader",
+    ".artdeco-spinner",
+    "[data-test-artdeco-loader]",
+    ".feed-shared-update-v2__loading",
+    ".scaffold-finite-scroll__load-button",
+  ];
+
+  return loaderSelectors.some((selector) => {
+    return Array.from(document.querySelectorAll(selector)).some(isVisible);
+  });
+}
+
+function hasExplicitFeedEndText() {
+  var text = cleanText(document.body ? document.body.innerText : "").toLowerCase();
+  return [
+    "no more posts",
+    "no more results",
+    "nothing else to show",
+    "you've reached the end",
+    "you have reached the end",
+    "hasn't posted lately",
+    "has not posted lately",
+    "no posts yet",
+    "no activity",
+  ].some((phrase) => text.includes(phrase));
 }
 
 function ensureStillOnScrapeSurface() {
