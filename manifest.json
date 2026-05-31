@@ -1,8 +1,8 @@
 {
-  "name": "LinkedIn Recent Posts Scraper",
-  "version": "2.0",
+  "name": "LinkedIn Post Scraper",
+  "version": "2.1.0",
   "manifest_version": 3,
-  "description": "Queue LinkedIn profiles or company pages from the popup and export up to 30 recent posts per page.",
+  "description": "Queue LinkedIn profiles and company pages, then export recent or full available posts to CSV.",
 
   "permissions": [
     "alarms",

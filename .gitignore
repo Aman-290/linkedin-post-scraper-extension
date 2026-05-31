@@ -1,0 +1,22 @@
+# OS/editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local output and temporary data
+*.csv
+*.xlsx
+*.log
+linkedin-scraper/
+downloads/
+dist/
+build/
+
+# Node/Python tooling, if added later
+node_modules/
+coverage/
+.env
+.env.*
+__pycache__/
+*.pyc
